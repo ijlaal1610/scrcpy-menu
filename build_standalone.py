@@ -72,6 +72,7 @@ def build():
         "--hidden-import=scrcpy_menu.ui",
         "--hidden-import=scrcpy_menu.cli",
         f"--add-data={repo_dir / 'scrcpy_menu' / 'resources' / 'scrcpy-server'}{os.pathsep}scrcpy_menu/resources",
+        f"--add-data={repo_dir / 'bin'}{os.pathsep}bin",
         "--hidden-import=PySide6",
         "--hidden-import=PySide6.QtCore",
         "--hidden-import=PySide6.QtGui",

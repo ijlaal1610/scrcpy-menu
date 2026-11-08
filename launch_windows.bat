@@ -23,6 +23,13 @@ if %errorlevel% neq 0 (
     pip install -r requirements.txt
 )
 
+REM Prioritize bundled Windows scrcpy and adb binaries if present
+if exist "%~dp0bin\windows\scrcpy.exe" (
+    set "PATH=%~dp0bin\windows;%PATH%"
+    set "SCRCPY_SERVER_PATH=%~dp0scrcpy_menu\resources\scrcpy-server"
+    echo [*] Using bundled Windows scrcpy and adb binaries.
+)
+
 echo [*] Starting Scrcpy Control Center...
 python main.py %*
 if %errorlevel% neq 0 (

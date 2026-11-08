@@ -2,11 +2,13 @@
 
 import sys
 from .cli import run_cli_menu
+from .core.binaries import setup_bundled_environment
 from .core.capabilities import generate_system_diagnostics
 from . import __version__
 
 
 def main():
+    setup_bundled_environment()
     if "--version" in sys.argv or "-v" in sys.argv:
         print(f"scrcpy-menu v{__version__}")
         sys.exit(0)

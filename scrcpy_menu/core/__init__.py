@@ -11,3 +11,11 @@ from .desktop_mode import (
 )
 from .capabilities import get_scrcpy_version_info, generate_system_diagnostics
 from .process import ScrcpyProcessManager
+from .binaries import (
+    setup_bundled_environment,
+    download_official_scrcpy,
+    get_bundled_bin_dir,
+)
+
+# Automatically configure PATH for bundled scrcpy and adb on import
+setup_bundled_environment()
