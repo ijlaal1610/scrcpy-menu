@@ -304,3 +304,47 @@ def send_display_key(key_args: List[str], display_id: Optional[int] = None, devi
         return res.returncode == 0
     except Exception:
         return False
+
+
+def take_screenshot(
+    device_serial: Optional[str] = None,
+    display_id: Optional[int] = None,
+    output_dir: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """Capture a PNG screenshot from the device (main screen or virtual display) and save to PC."""
+    if not is_adb_available():
+        return False, "ADB is not available."
+
+    from datetime import datetime
+    from pathlib import Path
+
+    save_dir = Path(output_dir) if output_dir else (Path.home() / "Pictures" / "Scrcpy")
+    try:
+        save_dir.mkdir(parents=True, exist_ok=True)
+    except Exception as e:
+        return False, f"Failed to create screenshot directory '{save_dir}': {e}"
+
+    cmd = ["adb"]
+    if device_serial:
+        cmd.extend(["-s", device_serial])
+    cmd.extend(["exec-out", "screencap"])
+    if display_id is not None:
+        cmd.extend(["-d", str(display_id)])
+    cmd.append("-p")
+
+    try:
+        res = subprocess.run(cmd, capture_output=True, timeout=12, check=False)
+        if res.returncode != 0 or not res.stdout.startswith(b"\x89PNG"):
+            err = res.stderr.decode(errors="replace").strip() if res.stderr else ""
+            if not err and res.stdout:
+                err = res.stdout[:200].decode(errors="replace").strip()
+            return False, err or f"screencap failed (exit {res.returncode})"
+
+        mode_tag = f"vd{display_id}" if display_id is not None else "mirror"
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_path = save_dir / f"scrcpy_{mode_tag}_{timestamp}.png"
+        out_path.write_bytes(res.stdout)
+        return True, str(out_path)
+    except Exception as e:
+        return False, str(e)
+

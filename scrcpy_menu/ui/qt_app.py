@@ -1,7 +1,9 @@
 import os
+import re
 import sys
 import time
 import shlex
+import threading
 from pathlib import Path
 from typing import Optional, List, Dict
 
@@ -31,6 +33,7 @@ from ..core.device import (
     force_stop_app,
     get_virtual_display_id,
     send_display_key,
+    take_screenshot,
 )
 from ..core.desktop_mode import (
     DESKTOP_MODE_FLAGS,
@@ -269,6 +272,7 @@ class ScrcpyMainWindow(QtWidgets.QMainWindow):
     log_signal = Signal(str)
     process_exit_signal = Signal(int)
     cam_process_exit_signal = Signal(int)
+    screenshot_done_signal = Signal(bool, str)
 
     def __init__(self):
         super().__init__()
@@ -282,11 +286,13 @@ class ScrcpyMainWindow(QtWidgets.QMainWindow):
         self.cam_proc_manager = ScrcpyProcessManager()
         self.platform_adapter = get_platform_adapter()
         self.capabilities = get_scrcpy_version_info()
+        self._last_vd_display_id: Optional[int] = None
 
         # Connect log and exit signals to safely update GUI on main thread
         self.log_signal.connect(self._append_log)
         self.process_exit_signal.connect(self._on_process_exited)
         self.cam_process_exit_signal.connect(self._on_cam_process_exited)
+        self.screenshot_done_signal.connect(self._on_screenshot_done)
         self.proc_manager.register_log_callback(lambda line: self.log_signal.emit(line))
         self.proc_manager.register_exit_callback(lambda rc: self.process_exit_signal.emit(rc))
         self.cam_proc_manager.register_log_callback(lambda line: self.log_signal.emit(f"[camera] {line}"))
@@ -394,6 +400,11 @@ class ScrcpyMainWindow(QtWidgets.QMainWindow):
         bottom_box.addWidget(self.lbl_status)
 
         bottom_box.addStretch()
+
+        self.btn_screenshot = QtWidgets.QPushButton("📸 Screenshot")
+        self.btn_screenshot.setToolTip("Capture screenshot (Mirroring or Virtual Display) and save to Pictures/Scrcpy")
+        self.btn_screenshot.clicked.connect(self._on_screenshot_clicked)
+        bottom_box.addWidget(self.btn_screenshot)
 
         self.btn_toggle_log = QtWidgets.QPushButton("📋 Show Logs")
         self.btn_toggle_log.clicked.connect(self._toggle_log_panel)
@@ -1923,6 +1934,7 @@ class ScrcpyMainWindow(QtWidgets.QMainWindow):
                     else:
                         return
 
+            self._last_vd_display_id = None
             cmd = self._build_command_for_active_tab()
             success = self.proc_manager.start(cmd)
             if success:
@@ -1936,14 +1948,59 @@ class ScrcpyMainWindow(QtWidgets.QMainWindow):
 
     @Slot(str)
     def _append_log(self, line: str):
+        m = re.search(r"New display:\s*.*?\(id=(\d+)\)", line)
+        if m:
+            self._last_vd_display_id = int(m.group(1))
         self.txt_logs.appendPlainText(line.rstrip())
         sb = self.txt_logs.verticalScrollBar()
         sb.setValue(sb.maximum())
+
+    def _on_screenshot_clicked(self):
+        target = self._get_selected_serial()
+        if not target:
+            QtWidgets.QMessageBox.warning(self, "No Device", "No Android device is selected.")
+            return
+
+        display_id: Optional[int] = None
+        is_vd = (
+            self.proc_manager.is_running()
+            and any(a == "--new-display" or a.startswith("--new-display=") for a in self.proc_manager._active_cmd)
+        ) or (not self.proc_manager.is_running() and self.tabs.currentIndex() == 1)
+
+        if is_vd and self.proc_manager.is_running():
+            display_id = self._last_vd_display_id
+            if display_id is None:
+                display_id = get_virtual_display_id(target)
+
+        self.btn_screenshot.setEnabled(False)
+        self.lbl_status.setText("📸 Capturing screenshot...")
+        self.lbl_status.setStyleSheet("color: #38bdf8; font-weight: bold;")
+
+        def _worker():
+            succ, msg = take_screenshot(device_serial=target, display_id=display_id)
+            self.screenshot_done_signal.emit(succ, msg)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    @Slot(bool, str)
+    def _on_screenshot_done(self, success: bool, result: str):
+        self.btn_screenshot.setEnabled(True)
+        if success:
+            fname = os.path.basename(result)
+            self.lbl_status.setText(f"● 📸 Saved: {fname}")
+            self.lbl_status.setStyleSheet("color: #10b981; font-weight: bold;")
+            self._append_log(f"[screenshot] Saved to: {result}\n")
+        else:
+            self.lbl_status.setText("● Screenshot Failed")
+            self.lbl_status.setStyleSheet("color: #ef4444; font-weight: bold;")
+            self._append_log(f"[screenshot] Error: {result}\n")
+            QtWidgets.QMessageBox.warning(self, "Screenshot Failed", f"Could not capture screenshot:\n{result}")
 
     @Slot(int)
     def _on_process_exited(self, return_code: int):
         if self.proc_manager.is_running():
             return
+        self._last_vd_display_id = None
         self.btn_action.setText("▶ Launch Scrcpy")
         self.btn_action.setObjectName("btn_primary")
         self.btn_action.setStyle(self.btn_action.style())
